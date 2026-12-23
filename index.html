@@ -21,6 +21,7 @@
   .takes label:has(:focus-visible) { outline:3px solid #257de0; }
   .takes small { display:block; font-weight:400; color:var(--ink2); }
   .meter { height:12px; background:#ececea; border-radius:6px; overflow:hidden; margin:12px 0 4px; } .meter i { display:block; height:100%; width:0; background:var(--own); }
+  .cue { margin:12px 0 0; padding:18px 8px; border-radius:10px; text-align:center; font-size:22px; font-weight:700; background:#efefec; } .cue.play { background:var(--own); color:#fff; } .cue.rest { background:#1d4f91; color:#fff; }
   .msg { min-height:26px; margin:8px 0 0; font-size:15px; } .err { color:var(--ng); }
   .take { border-top:1px solid var(--line); padding:12px 0 4px; margin-top:12px; } .take b { display:block; }
   dl { display:grid; grid-template-columns:8.5em 1fr; gap:4px 10px; margin:6px 0 10px; font-size:14px; } dt { color:var(--ink2); } dd { margin:0; }
@@ -33,18 +34,19 @@
 <body>
 <main>
   <h1>iPhone だけで動くか試す</h1>
-  <p class="sub">録った音と選んだ曲は、この iPhone の中だけで計算します。どこにも送りません。</p>
+  <p class="sub">録った音と選んだ曲は、この iPhone の中だけで計算します。どこにも送りません。（第 2 版）</p>
 
   <section>
     <h2>1. 録音とリバーブ</h2>
     <p>G2 FOUR を USB-C でつなぎ、パッチのディレイは切ります。下の 3 種類を 1 回ずつ録ってください。</p>
-    <p class="sub">弾き方: コードを短く弾いて手で止め、1 秒待つ。これを 8 回ほど繰り返します。20 秒で自動で止まります。</p>
+    <p class="sub">画面の合図に合わせて、弾く・手で一気に止める、を繰り返します。クリーンな音がいちばん確かです。20 秒で自動で止まります。</p>
     <div class="takes" id="kinds">
       <label><input type="radio" name="kind" value="dry" checked>なし<small>リバーブ OFF</small></label>
       <label><input type="radio" name="kind" value="room">短い<small>ROOM など</small></label>
       <label><input type="radio" name="kind" value="hall">長い<small>HALL など</small></label>
     </div>
     <button class="main" id="rec">録音する</button>
+    <p class="cue" id="cue" hidden></p>
     <div class="meter"><i id="lv"></i></div>
     <p class="msg" id="recMsg" role="status"></p>
     <div id="takes"></div>
@@ -68,6 +70,6 @@
     <p class="msg" id="copyMsg" role="status"></p>
   </section>
 </main>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=2"></script>
 </body>
 </html>

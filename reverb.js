@@ -1,5 +1,7 @@
 // リバーブの判定。src/tonematch/tone_features.py の _reverb_stops・_reverb を JavaScript に移したもの。
 // 違う点: ディレイは調べない（試すときは切ってもらう）。1 つの音の区切りは、音量の立ち上がりで決める。
+// 実機の録音で「止めた所」が 1 つも見つからなかったので、次も変えた: 雑音の分を引いてから測る。静かになったあとの
+// 小さな揺れを次の音と取り違えない。ゆっくり止めた所は、リバーブと区別できないので数だけ数える。
 // 左右の差は、ミッドがほとんど無音の所では測らない（完全な無音を「広がっている」と取り違えないため）。
 
 const HOP = 0.01, WIN = 0.02;
@@ -12,7 +14,7 @@ const median = a => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-function envDb(y, sr) {
+export function envDb(y, sr) {
   const win = Math.max(1, Math.round(WIN * sr)), hop = Math.max(1, Math.round(HOP * sr));
   const left = win >> 1, out = [];
   const sum = new Float64Array(y.length + 1);
@@ -30,16 +32,26 @@ function theilSen(v) {
   return median(s);
 }
 
-function stops(e, side) {
-  const n = e.length, sorted = [...e].sort((a, b) => a - b);
-  const floor = Math.max(sorted[Math.floor(0.02 * (n - 1))], -100);
+function stops(raw, side) {
+  const n = raw.length, at = q => { const s = [...raw].sort((a, b) => a - b); return s[Math.floor(q * (n - 1))]; };
+  const noise = Math.max(at(0.02), -100), loud = at(0.9);
+  // 雑音の分を引く（引ききれない分が残るので、雑音の 13dB 下までにする）
+  const pn = 10 ** ((noise + 0.5) / 10);
+  const e = raw.map(x => 10 * Math.log10(Math.max(10 ** (x / 10) - pn, pn / 20)));
+  const floor = noise - 12;
+  let slow = 0;
   const best = new Map();
   let t = 3, note = 0, from = 0;
   while (t < n - 4) {
     const pre = Math.max(...e.slice(t - 3, t + 1));
-    if (pre < floor + 30 || e[t + 3] > e[t] - 4) { t++; continue; }
+    if (pre < floor + 30) { t++; continue; }
+    if (e[t + 3] > e[t] - 4) {
+      // 0.12 秒で 8dB 以上下がるが、急ではない所
+      if (t + 12 < n && e[t + 12] < e[t] - 8 && !e.slice(t, t + 10).some((x, i) => e[t + i + 3] <= x - 4)) { slow++; t += 60; } else t++;
+      continue;
+    }
     let j = t + 1, min = e[t];
-    while (j < n && e[j] <= min + 4) { min = Math.min(min, e[j]); j++; }
+    while (j < n && (e[j] <= min + 4 || e[j] < pre - 24)) { min = Math.min(min, e[j]); j++; }
     const d = e.slice(t, j).map(x => x - pre);
     if (d.length < 30) { t = Math.max(j, t + 1); continue; }
     const drop150 = median(d.slice(12, 18));
@@ -63,7 +75,7 @@ function stops(e, side) {
       best.set(note, { depth, drop150, fall, slope, lateS: late.length * HOP, side: sideDb });
     t = Math.max(j, t + 1);
   }
-  return [...best.values()];
+  return { list: [...best.values()], slow, noise, loud };
 }
 
 const hasTail = s => s.drop150 > SET.tailDb || s.fall > SET.fallS;
@@ -76,8 +88,8 @@ export function reverb(left, right, sr, useStereo) {
     mid = left.map((x, i) => (x + right[i]) / 2);
     if (useStereo) side = envDb(left.map((x, i) => (x - right[i]) / 2), sr);
   }
-  const st = stops(envDb(mid, sr), side);
-  if (!st.length) return { label: "unknown", present: false, stops: 0, tails: 0, decay: NaN, side: NaN };
+  const { list: st, ...info } = stops(envDb(mid, sr), side);
+  if (!st.length) return { label: "unknown", present: false, stops: 0, tails: 0, decay: NaN, side: NaN, ...info };
   const tails = st.filter(hasTail), has = tails.length / st.length >= SET.tailRatio;
   const sd = median(st.map(s => s.side).filter(Number.isFinite));
   const wide = sd >= SET.sideDb, narrow = sd < SET.sideDb - 5;
@@ -96,7 +108,7 @@ export function reverb(left, right, sr, useStereo) {
     if (rt > SET.maxS && !wide) { label = "unknown"; present = false; }
     else if (narrow) present = false;
   }
-  return { label, present, stops: st.length, tails: tails.length, decay: rt, side: sd };
+  return { label, present, stops: st.length, tails: tails.length, decay: rt, side: sd, ...info };
 }
 
 /** 届いた音の左右の状態: mono（1 チャンネル）・dead（片側だけ無音）・same（左右が同じ）・stereo（左右が違う） */
