@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ToneMatch iPhone の試し</title>
+<style>
+  :root { --ink:#191919; --ink2:#5f5f5f; --line:#e3e3e0; --bg:#f5f5f2; --card:#fff; --own:#c9500f; --ok:#0b6b50; --okbg:#e3f4ee; --ng:#b3261e; --ngbg:#fdeceb; --warn:#7a5000; --warnbg:#fff3dc; }
+  * { box-sizing:border-box; min-width:0; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.65 "Hiragino Sans","Noto Sans JP",system-ui,sans-serif; -webkit-text-size-adjust:100%; }
+  main { max-width:640px; margin:0 auto; padding:20px 16px 56px; }
+  h1 { font-size:24px; line-height:1.3; margin:0 0 4px; } h2 { font-size:18px; margin:0 0 8px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 16px; margin-top:16px; }
+  p { margin:0 0 10px; } .sub { color:var(--ink2); font-size:14px; }
+  button { font:inherit; font-weight:600; width:100%; min-height:50px; border-radius:10px; border:1px solid var(--ink); background:#fff; color:var(--ink); }
+  button.main { background:var(--ink); color:#fff; } button.on { background:var(--ng); border-color:var(--ng); color:#fff; } button:disabled { opacity:.45; }
+  .takes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0; }
+  .takes label { border:1px solid var(--line); border-radius:10px; padding:10px 6px; text-align:center; font-size:14px; line-height:1.4; }
+  .takes input { position:absolute; opacity:0; } .takes label:has(:checked) { border:2px solid var(--ink); padding:9px 5px; font-weight:600; }
+  .takes label:has(:focus-visible) { outline:3px solid #257de0; }
+  .takes small { display:block; font-weight:400; color:var(--ink2); }
+  .meter { height:12px; background:#ececea; border-radius:6px; overflow:hidden; margin:12px 0 4px; } .meter i { display:block; height:100%; width:0; background:var(--own); }
+  .msg { min-height:26px; margin:8px 0 0; font-size:15px; } .err { color:var(--ng); }
+  .take { border-top:1px solid var(--line); padding:12px 0 4px; margin-top:12px; } .take b { display:block; }
+  dl { display:grid; grid-template-columns:8.5em 1fr; gap:4px 10px; margin:6px 0 10px; font-size:14px; } dt { color:var(--ink2); } dd { margin:0; }
+  audio { width:100%; } input[type=file], input[type=number] { font:inherit; width:100%; min-height:46px; padding:8px; border:1px solid #cfcfcb; border-radius:8px; background:#fff; color:var(--ink); margin:4px 0 12px; }
+  .v { border-radius:10px; padding:10px 12px; margin:8px 0; font-size:15px; background:#efefec; } .v b { display:block; }
+  .v.ok { background:var(--okbg); color:var(--ok); } .v.ng { background:var(--ngbg); color:var(--ng); } .v.warn { background:var(--warnbg); color:var(--warn); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>iPhone だけで動くか試す</h1>
+  <p class="sub">録った音と選んだ曲は、この iPhone の中だけで計算します。どこにも送りません。</p>
+
+  <section>
+    <h2>1. 録音とリバーブ</h2>
+    <p>G2 FOUR を USB-C でつなぎ、パッチのディレイは切ります。下の 3 種類を 1 回ずつ録ってください。</p>
+    <p class="sub">弾き方: コードを短く弾いて手で止め、1 秒待つ。これを 8 回ほど繰り返します。20 秒で自動で止まります。</p>
+    <div class="takes" id="kinds">
+      <label><input type="radio" name="kind" value="dry" checked>なし<small>リバーブ OFF</small></label>
+      <label><input type="radio" name="kind" value="room">短い<small>ROOM など</small></label>
+      <label><input type="radio" name="kind" value="hall">長い<small>HALL など</small></label>
+    </div>
+    <button class="main" id="rec">録音する</button>
+    <div class="meter"><i id="lv"></i></div>
+    <p class="msg" id="recMsg" role="status"></p>
+    <div id="takes"></div>
+  </section>
+
+  <section>
+    <h2>2. ギターの分離</h2>
+    <p>曲のファイル（MP3・M4A・WAV）を選びます。そこから 10 秒を分離します。</p>
+    <p class="sub">最初の 1 回は、分離モデル（約 136MB）を Hugging Face から読み込みます。Wi-Fi で試してください。</p>
+    <label for="song">曲</label><input type="file" id="song" accept="audio/*,.mp3,.m4a,.wav,.flac">
+    <label for="from">始める位置（秒）</label><input type="number" id="from" value="30" min="0" inputmode="decimal">
+    <button class="main" id="sep">分離する</button>
+    <p class="msg" id="sepMsg" role="status"></p>
+    <div id="sepOut"></div>
+  </section>
+
+  <section>
+    <h2>3. 結果</h2>
+    <div id="verdict"></div>
+    <button id="copy">結果をコピーする</button>
+    <p class="msg" id="copyMsg" role="status"></p>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
