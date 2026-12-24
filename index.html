@@ -24,6 +24,15 @@
   #work { display: flex; align-items: center; gap: 12px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: #191919; color: #fff; font-size: 15px; }
   #work div { flex: 1; min-width: 0; } #work .bar { margin: 6px 0 0; background: #474747; }
   #work button { background: transparent; color: #fff; border-color: #9c9c9c; }
+  #backup { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px calc(40px + env(safe-area-inset-bottom)); }
+  #backup > * { max-width: 560px; }
+  #backup h1 { font-size: 24px; margin: 8px 0; } #backup h2 { font-size: 18px; margin: 28px 0 4px; }
+  #backup ol { padding-left: 1.4em; } #backup li { margin: 8px 0; } #backup a { color: #1a66b8; }
+  #backup label { display: block; margin: 12px 0; font-weight: 600; }
+  #backup input:not([type=checkbox]) { display: block; width: 100%; font: inherit; font-weight: 400; min-height: 44px; padding: 6px 10px; border: 1px solid #8a8a86; border-radius: 8px; background: #fff; color: inherit; }
+  #backup label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; margin: 4px 0; overflow-wrap: anywhere; }
+  #backup .check input { width: 22px; height: 22px; flex: none; }
+  #backup button:disabled { opacity: .45; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -32,11 +41,42 @@
   <h1>ToneMatch</h1>
   <p id="bootMsg" role="status">準備しています…</p>
   <div class="bar" id="bootBar"><i></i></div>
-  <p class="sub" id="bootSub">最初の 1 回は、部品を約 60MB 読み込みます。録音と曲は、この iPhone の外には送りません。</p>
+  <p class="sub" id="bootSub">最初の 1 回は、部品を約 60MB 読み込みます。録音と曲は、自分で「バックアップ」を押さないかぎり、この iPhone の外には送りません。</p>
   <p><button id="retry" hidden>もう一度読み込む</button></p>
 </div>
 <iframe id="app" title="ToneMatch" allow="microphone; screen-wake-lock; autoplay" hidden></iframe>
+<div id="backup" hidden>
+  <p><button id="bkClose">← 戻る</button></p>
+  <h1>バックアップ</h1>
+  <p id="bkMsg" role="status" hidden></p>
+  <div class="bar" id="bkBar" hidden><i></i></div>
+  <form id="bkSetup">
+    <p>録音と結果を、自分の GitHub の<b>非公開</b>リポジトリに送ります。最初の 1 回だけ、つなぐ準備をします。</p>
+    <ol>
+      <li>PC の <code>tonematch backup</code> で使っているリポジトリがなければ、<a href="https://github.com/new?name=guiter_app-backup&amp;visibility=private" target="_blank" rel="noopener">非公開リポジトリを作る</a></li>
+      <li><a href="https://github.com/settings/personal-access-tokens/new?name=ToneMatch+iPhone&amp;contents=write&amp;expires_in=365" target="_blank" rel="noopener">GitHub でキーを作る</a>。
+        「Repository access」で <b>Only select repositories</b> を選び、バックアップ用の<b>1 つだけ</b>を選んでから「Generate token」を押し、出てきたキーをコピーする</li>
+      <li>下に貼って「つなぐ」を押す</li>
+    </ol>
+    <label>リポジトリ<input id="bkRepo" autocapitalize="off" autocorrect="off" spellcheck="false" required pattern="[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+" placeholder="名前/guiter_app-backup"></label>
+    <label>キー<input id="bkKey" type="password" autocomplete="off" required placeholder="github_pat_…"></label>
+    <p class="sub">キーはこの iPhone の中にだけ残り、GitHub 以外には送りません。</p>
+    <p><button>つなぐ</button></p>
+  </form>
+  <div id="bkMain" hidden>
+    <p class="sub">送り先: <span id="bkTo"></span><br><span id="bkLast"></span></p>
+    <p><button id="bkSend">いまバックアップする</button></p>
+    <div id="bkLeft" hidden><h2>送らない音</h2><p class="sub">お手本の曲などは送りません。送りたいものがあれば、選んでから押してください。</p><div id="bkLeftList"></div></div>
+    <h2>取り込む</h2>
+    <p class="sub">PC や前の iPhone からバックアップしたもののうち、この iPhone にないものを取り込みます。</p>
+    <p><button id="bkLook">取り込めるものを調べる</button></p>
+    <div id="bkFound" hidden><p id="bkFoundMsg"></p><label class="check"><input type="checkbox" id="bkAudio"><span id="bkAudioMsg"></span></label><p><button id="bkFetch">取り込む</button></p></div>
+    <h2>つなぎ先</h2>
+    <p><button id="bkForget">キーを消して、つなぎ直す</button></p>
+  </div>
+</div>
 <div id="work" hidden><div><span id="workMsg" role="status"></span><div class="bar"><i id="workBar"></i></div></div><button id="cancel">やめる</button></div>
 <script src="shell.js"></script>
+<script src="backup.js"></script>
 </body>
 </html>

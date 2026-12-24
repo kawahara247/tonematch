@@ -47,6 +47,11 @@ const calls = {
     r.destroy();
     return [{ need }, [need.left.buffer, need.right.buffer]];
   },
+  // バックアップ（backup.js から使う）
+  async files({ include }) { return [ios.backup_files(JSON.stringify(include))]; },
+  async read({ path }) { const a = py.FS.readFile(`${ROOT}/${path}`); return [a.buffer, [a.buffer]]; },
+  async write({ path, body }) { ios.check_path(path); py.FS.mkdirTree(`${ROOT}/${path}`.replace(/\/[^/]*$/, "")); py.FS.writeFile(`${ROOT}/${path}`, new Uint8Array(body)); return [{}]; },
+  async keep() { await sync(false); return [{}]; },
   async stems({ key, stems }) {
     ios.add_stems(key, ...stems);
     return [{}];
