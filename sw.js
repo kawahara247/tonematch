@@ -1,14 +1,57 @@
-// GitHub Pages では応答ヘッダーを付けられないので、ここで付ける。
-// 分離の計算を複数のスレッドで動かす（SharedArrayBuffer を使う）ために要る。
+// 1. app/ の下へのアクセスを、画面の中で動いている Python（shell.js 経由）に渡す
+// 2. 部品を iPhone に残し、2 回目からはネットにつながなくても開けるようにする
+// 3. 分離を複数のスレッドで動かすためのヘッダーを付ける（GitHub Pages では付けられない）
+const VERSION = "649b2710e2ce", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
+const PAGES = "tonematch-pages-" + VERSION, PARTS = "tonematch-parts-" + HEAVY;
+const BASE = new URL("./", self.location.href), APP = new URL("app/", BASE).pathname;
+
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (/^tonematch-(pages|parts)-/.test(k) && k !== PAGES && k !== PARTS) await caches.delete(k);
+  await self.clients.claim();
+})()));
+
+function isolate(status, statusText, headers, body) {
+  const h = new Headers(headers);
+  h.set("Cross-Origin-Opener-Policy", "same-origin");
+  h.set("Cross-Origin-Embedder-Policy", "require-corp");
+  h.set("Cross-Origin-Resource-Policy", "same-origin");
+  return new Response([101, 204, 205, 304].includes(status) ? null : body, { status, statusText, headers: h });
+}
+
+async function fromFiles(req) {
+  const path = new URL(req.url).pathname.slice(BASE.pathname.length);
+  const heavy = /^(py|ort)\//.test(path), cache = await caches.open(heavy ? PARTS : PAGES);
+  let r = await cache.match(req, { ignoreSearch: true });
+  if (r && !heavy && navigator.onLine !== false) {
+    // 画面のファイルは新しいものを先に見る（つながらなければ、残してあるものを使う）
+    r = await fetch(req, { cache: "no-cache" }).catch(() => null) || r;
+  } else if (!r) r = await fetch(req, heavy ? {} : { cache: "no-cache" });
+  if (r.ok && r.status === 200 && r.type !== "opaque") {
+    const copy = r.clone();
+    try { await cache.put(req, copy); } catch { /* 残せなくても動く */ }
+  }
+  return isolate(r.status, r.statusText, r.headers, r.body);
+}
+
+async function fromPython(req) {
+  const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const shell = all.find(c => { const p = new URL(c.url).pathname; return p === BASE.pathname || p === BASE.pathname + "index.html"; });
+  if (!shell) return Response.redirect(BASE.href, 302);
+  const body = ["GET", "HEAD"].includes(req.method) ? null : await req.arrayBuffer();
+  const res = await new Promise(resolve => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = e => resolve(e.data);
+    shell.postMessage({ type: "http", method: req.method, url: req.url, headers: [...req.headers], body }, [ch.port2, ...(body ? [body] : [])]);
+  });
+  // 303 などの移動は、ブラウザに任せる
+  const to = new Headers(res.headers).get("Location");
+  if (to && res.status >= 300 && res.status < 400) return Response.redirect(new URL(to, req.url).href, res.status);
+  return isolate(res.status, "", res.headers, res.body);
+}
+
 self.addEventListener("fetch", e => {
-  if (new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then(r => {
-    if (!r.ok) return r;
-    const h = new Headers(r.headers);
-    h.set("Cross-Origin-Opener-Policy", "same-origin");
-    h.set("Cross-Origin-Embedder-Policy", "require-corp");
-    return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
-  }));
+  const u = new URL(e.request.url);
+  if (u.origin !== BASE.origin || !u.pathname.startsWith(BASE.pathname)) return;
+  e.respondWith(u.pathname.startsWith(APP) ? fromPython(e.request) : fromFiles(e.request));
 });

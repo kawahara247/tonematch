@@ -1,0 +1,2 @@
+{ "name": "ToneMatch", "short_name": "ToneMatch", "lang": "ja", "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#f5f5f2", "theme_color": "#ffffff", "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }] }

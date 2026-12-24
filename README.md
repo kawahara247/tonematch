@@ -1,7 +1,15 @@
-# ToneMatch iPhone の試し
+# ToneMatch（iPhone だけで動く版）
 
-iPhone の Safari だけで、USB 接続のギター用エフェクターの録音・リバーブの判定・ギターの分離が動くかを試すページです。
-録った音と選んだ曲は端末の中だけで計算し、どこにも送りません。
+お手本の曲と自分の録音を比べて、ZOOM G2 FOUR の設定を提案するページです。計算はすべて iPhone の中でします。
+録った音・選んだ曲・結果は端末の中にだけ残り、どこにも送りません。
 
-使っているもの: [ONNX Runtime Web](https://github.com/microsoft/onnxruntime)（MIT、`ort/`）、
-[htdemucs-6s-onnx](https://huggingface.co/StemSplitio/htdemucs-6s-onnx)（MIT、実行時に読み込み）
+https://kawahara247.github.io/tonematch-iphone-trial/ を Safari で開き、「ホーム画面に追加」をして、できたアイコンから使います。
+
+ここにあるファイルは自動で作ったものです。**録音や結果を、このリポジトリに入れないでください。**
+
+## 使っているもの
+
+- [Pyodide](https://github.com/pyodide/pyodide)（MPL-2.0）と、`py/`・`tonematch.zip` の Python の部品（ライセンスは各部品の中）
+- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime)（MIT、`ort/`）
+- [htdemucs-6s-onnx](https://huggingface.co/StemSplitio/htdemucs-6s-onnx)（MIT、実行時に読み込み）
+- IPAex ゴシック（[IPA フォントライセンス](py/IPA_Font_License_Agreement_v1.0.txt)、`py/ipaexg.ttf`）
