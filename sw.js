@@ -1,11 +1,16 @@
 // 1. app/ の下へのアクセスを、画面の中で動いている Python（shell.js 経由）に渡す
 // 2. 部品を iPhone に残し、2 回目からはネットにつながなくても開けるようにする
 // 3. 分離を複数のスレッドで動かすためのヘッダーを付ける（GitHub Pages では付けられない）
-const VERSION = "8e7bb629505f", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
+const VERSION = "e86e2652cb57", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
 const PAGES = "tonematch-pages-" + VERSION, PARTS = "tonematch-parts-" + HEAVY;
 const BASE = new URL("./", self.location.href), APP = new URL("app/", BASE).pathname;
 
-self.addEventListener("install", () => self.skipWaiting());
+const FILES = ["./", "tonematch.zip", "backup.js", "icon.png", "manifest.webmanifest", "py-worker.js", "sep-worker.js", "shell.js"];       // 画面のファイル。替わったときに全部そろえておき、次につながらなくても開けるようにする
+
+self.addEventListener("install", e => {
+  self.skipWaiting();
+  e.waitUntil(caches.open(PAGES).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "no-cache" })))));
+});
 self.addEventListener("activate", e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (/^tonematch-(pages|parts)-/.test(k) && k !== PAGES && k !== PARTS) await caches.delete(k);
   await self.clients.claim();
@@ -24,8 +29,9 @@ async function fromFiles(req) {
   const heavy = /^(py|ort)\//.test(path), cache = await caches.open(heavy ? PARTS : PAGES);
   let r = await cache.match(req, { ignoreSearch: true });
   if (r && !heavy && navigator.onLine !== false) {
-    // 画面のファイルは新しいものを先に見る（つながらなければ、残してあるものを使う）
-    r = await fetch(req, { cache: "no-cache" }).catch(() => null) || r;
+    // 画面のファイルは新しいものを先に見る（つながらない・公開ページがないときは、残してあるものを使う）
+    const now = await fetch(req, { cache: "no-cache" }).catch(() => null);
+    if (now && now.ok) r = now;
   } else if (!r) r = await fetch(req, heavy ? {} : { cache: "no-cache" });
   if (r.ok && r.status === 200 && r.type !== "opaque") {
     const copy = r.clone();
