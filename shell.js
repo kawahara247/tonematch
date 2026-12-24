@@ -56,20 +56,42 @@ function wav(chs, sr) {
   chs.forEach((ch, k) => { for (let i = 0; i < n; i++) o[i * c + k] = Math.max(-1, Math.min(1, ch[i])) * 32767; });
   return buf;
 }
-async function convertUpload(req) {
-  const form = await new Response(req.body, { headers: { "Content-Type": new Headers(req.headers).get("Content-Type") } }).formData();
-  const f = form.get("file");
-  let out = form;
-  if (f && NEEDS_DECODE.test(f.name)) {
-    let a;
-    try { a = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await f.arrayBuffer()); }
-    catch { return { error: `「${f.name}」を読めませんでした。Apple Music など、保護された曲は使えません` }; }
-    const chs = Array.from({ length: Math.min(2, a.numberOfChannels) }, (_, i) => a.getChannelData(i));
-    out = new FormData(); out.append("file", new File([wav(chs, 44100)], f.name.replace(/\.[^.]+$/, "") + ".wav", { type: "audio/wav" }));
-  }
-  const r = new Response(out);
-  return { ...req, headers: [["Content-Type", r.headers.get("Content-Type")]], body: await r.arrayBuffer() };
+async function toWav(f) {
+  let data;
+  try { data = await f.arrayBuffer(); }
+  catch { throw new Error(`「${f.name}」を開けませんでした。iCloud にあるファイルは、「ファイル」アプリで先にダウンロードしてください`); }
+  let a;
+  try { a = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(data); }
+  catch { throw new Error(`「${f.name}」を読めませんでした。Apple Music など、保護された曲は使えません`); }
+  const chs = Array.from({ length: Math.min(2, a.numberOfChannels) }, (_, i) => a.getChannelData(i));
+  return new File([wav(chs, 44100)], f.name.replace(/\.[^.]+$/, "") + ".wav", { type: "audio/wav" });
 }
+
+// ---- 中の画面からの送信 ----
+// ファイルの入った送信は、sw.js を通さずにここで直接受け取る。Safari は、sw.js に届いたファイルを読み直せないことがあり
+// （「Type error」になる）、日本語の名前のファイルも失うため
+async function pack(form) {
+  const line = "----tonematch" + crypto.randomUUID(), parts = [], q = t => t.replace(/\r?\n/g, "%0D%0A").replace(/"/g, "%22");
+  for (let [name, v] of form) {
+    const head = `--${line}\r\nContent-Disposition: form-data; name="${q(name)}"`;
+    if (typeof v === "string") { parts.push(`${head}\r\n\r\n${v.replace(/\r?\n/g, "\r\n")}\r\n`); continue; }
+    if (NEEDS_DECODE.test(v.name)) v = await toWav(v);
+    parts.push(`${head}; filename="${q(v.name)}"\r\nContent-Type: ${v.type || "application/octet-stream"}\r\n\r\n`, await v.arrayBuffer(), "\r\n");
+  }
+  parts.push(`--${line}--\r\n`);
+  return { headers: [["Content-Type", "multipart/form-data; boundary=" + line]], body: await new Blob(parts).arrayBuffer() };
+}
+function takeOverFetch(w) {
+  const original = w.fetch.bind(w);
+  w.fetch = async (to, init) => {
+    if (!init || init.method !== "POST" || !(init.body instanceof w.FormData)) return original(to, init);
+    let r;
+    try { r = await respond({ method: "POST", url: new URL(to, w.location.href).href, ...await pack(init.body) }); }
+    catch (e) { r = json(400, { error: e.message }); }
+    return new w.Response(r.body, { status: r.status, headers: r.headers });
+  };
+}
+$("app").addEventListener("load", () => takeOverFetch($("app").contentWindow));
 
 // ---- 解析 ----
 let job = null, stopSep = null;       // 動いている解析 { id, status, … }
@@ -138,10 +160,6 @@ async function respond(req) {
   if (m) {
     const j = jobs.get(m[1]);
     return j ? json(200, j.done || { status: "running" }) : json(404, { error: "解析の途中でページが閉じました。もう一度押してください" });
-  }
-  if (req.method === "POST" && path === APP + "upload") {
-    req = await convertUpload(req);
-    if (req.error) return json(400, { error: req.error });
   }
   const starts = req.method === "POST" && [APP + "compare", APP + "suggest"].includes(path);
   if (starts && job) return json(409, { error: "ほかの解析が動いています" });
