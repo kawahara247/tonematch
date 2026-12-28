@@ -1,31 +1,48 @@
 // ギターの分離（htdemucs_6s を ONNX にしたもの）。Python とは別のスレッドで動かす。
-const MODEL = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx";
+const REPO = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/", FILE = "/htdemucs_6s_fp16weights.onnx";
+const SOURCE = REPO + "49df9b6989cf2150840ea65b0bef77a2e471b678" + FILE;  // 中身が替わらないよう、版を決めて読む
+const MODEL = REPO + "main" + FILE;              // iPhone に残すときの名前（前から残してあるものを使えるよう、変えない）
+const SIZE = 136428532, SHA256 = "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869";
 const CACHE = "tonematch-model-v1";
 const N = 343980, STRIDE = N - N / 4;            // 7.8 秒ずつ、1/4 を重ねて分ける
 const GUITAR = 4, BACKING = [0, 1, 3, 5];        // drums, bass, other, vocals, guitar, piano。伴奏は separate.py の BACKING_STEMS と同じ
 const post = (type, x = {}, t = []) => self.postMessage({ type, ...x }, t);
 
-async function loadModel() {
-  let cache = null, res = null;
-  try { cache = await caches.open(CACHE); res = await cache.match(MODEL); } catch { /* 保存できなくても続ける */ }
-  const cached = !!res;
-  if (!res) {
-    try { res = await fetch(MODEL); } catch { throw new Error("分離モデルを読み込めませんでした。最初の 1 回はネットにつないでください"); }
-    if (!res.ok) throw new Error(`分離モデルを読み込めませんでした（HTTP ${res.status}）`);
-  }
-  const total = +res.headers.get("Content-Length") || 136e6;
-  const parts = [], reader = res.body.getReader();
+// 中身を最後まで読み、大きさと SHA-256 が合えば返す。途中で切れている・壊れているなら null
+async function readModel(res, progress) {
+  const bytes = new Uint8Array(SIZE), reader = res.body.getReader();
   let got = 0, shown = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value); got += value.length;
-    if (!cached && got - shown > 2e6) { shown = got; post("load", { got, total }); }
+    if (got + value.length > SIZE) { reader.cancel().catch(() => {}); return null; }
+    bytes.set(value, got); got += value.length;
+    if (progress && got - shown > 2e6) { shown = got; post("load", { got, total: SIZE }); }
   }
-  const blob = new Blob(parts);
-  parts.length = 0;
-  if (cache && !cached) try { await cache.put(MODEL, new Response(blob)); } catch { /* 容量が足りないときは毎回読む */ }
-  return new Uint8Array(await blob.arrayBuffer());
+  if (got !== SIZE) return null;
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === SHA256 ? bytes : null;
+}
+
+async function loadModel() {
+  let cache = null;
+  try {
+    cache = await caches.open(CACHE);
+    const saved = await cache.match(MODEL), bytes = saved && await readModel(saved, false);
+    if (bytes) return bytes;
+  } catch { /* 読めない・保存できないときは、読み込み直す */ }
+  // 残してあったものが壊れていたら、それだけを消して取り直す（録音や結果には触らない）
+  try { await cache?.delete(MODEL); } catch { /* 消せなくても、あとで上書きする */ }
+  let bytes = null;
+  for (let i = 0; i < 2 && !bytes; i++) {        // 途中で切れたら、もう 1 回だけ
+    let res;
+    try { res = await fetch(SOURCE, { cache: "no-store" }); } catch { throw new Error("分離モデルを読み込めませんでした。ネットにつないで、もう一度試してください"); }
+    if (!res.ok) throw new Error(`分離モデルを読み込めませんでした（HTTP ${res.status}）`);
+    try { bytes = await readModel(res, true); } catch { /* 通信が切れた */ }
+  }
+  if (!bytes) throw new Error("分離モデルを最後まで読み込めませんでした。電波のよい所で、もう一度試してください");
+  if (cache) try { await cache.put(MODEL, new Response(bytes)); } catch { /* 容量が足りないときは毎回読む */ }
+  return bytes;
 }
 
 self.onmessage = async ({ data: { left, right } }) => {
