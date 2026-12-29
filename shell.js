@@ -161,7 +161,7 @@ async function respond(req) {
     const j = jobs.get(m[1]);
     return j ? json(200, j.done || { status: "running" }) : json(404, { error: "解析の途中でページが閉じました。もう一度押してください" });
   }
-  const starts = req.method === "POST" && [APP + "compare", APP + "suggest", APP + "notes"].includes(path);
+  const starts = req.method === "POST" && /^(compare|suggest|notes|tabs|tabs\/[^/]+\/check)$/.test(path.startsWith(APP) ? path.slice(APP.length) : "");
   if (starts && job) return json(409, { error: "ほかの解析が動いています" });
   const keep = starts ? { ...req, body: req.body.slice(0) } : null;
   const r = await http(req);
