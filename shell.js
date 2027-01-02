@@ -5,9 +5,11 @@ const CRASH_KEY = "tonematch.separating";
 const NEEDS_DECODE = /\.(m4a|aac|mp4|mov|caf|wma|opus|webm)$/i;   // Python の側で読めない形式
 
 // ---- Python ----
-let py = null, seq = 0, ready = null, resume = null;
+let py = null, seq = 0, ready = null, resume = null, drained = null;
+let active = false;                   // この画面がアプリを動かしているか（同時に動かすのは 1 つだけ。useAlone）
 const waiting = new Map();
 function boot(quiet) {
+  if (!active) return ready;          // ほかの画面に譲ったあとは、動かさない
   py = new Worker("py-worker.js", { type: "module" });
   const mine = py;
   ready = new Promise((ok, ng) => {
@@ -20,6 +22,7 @@ function boot(quiet) {
       else if (d.type === "result") {
         const w = waiting.get(d.id); waiting.delete(d.id);
         if (w) d.error ? w[1](new Error(d.error)) : w[0](d.result);
+        if (!waiting.size) drained?.();
       }
     };
   });
@@ -28,20 +31,27 @@ function boot(quiet) {
   return ready;
 }
 async function call(name, args = {}, transfer = []) {
-  await ready;
-  return new Promise((ok, ng) => { const id0 = ++seq; waiting.set(id0, [ok, ng]); py.postMessage({ ...args, call: name, id0 }, transfer); });
+  for (let r; r !== ready;) { r = ready; await r; }     // 待っている間に Python が止まったら、次に始まるまで待つ
+  return new Promise((ok, ng) => { const id0 = ++seq; waiting.set(id0, [ok, ng, name]); py.postMessage({ ...args, call: name, id0 }, transfer); });
 }
 function stopPython() {
   py.terminate();
   ready = new Promise(ok => { resume = ok; });          // 次の boot まで、新しい呼び出しは待つ
-  const e = Object.assign(new Error("途中でやめました"), { restarted: true });
-  for (const [, ng] of waiting.values()) ng(e);
+  // Python は 1 つずつ順に動かすので、動きかけていたのは先頭だけ。残りは手つかず（fresh）で、あとでやり直せる
+  let fresh = false;
+  for (const [, ng] of waiting.values()) { ng(Object.assign(new Error("途中でやめました"), { restarted: true, fresh })); fresh = true; }
   waiting.clear();
+  drained?.();
+}
+// 頼んである仕事が全部終わるまで待つ（録音の保存の途中で Python を止めないため）
+async function idle() {
+  while (waiting.size) await new Promise(ok => { drained = ok; });
+  drained = null;
 }
 async function http(r) {
   for (;;) {
     try { return await call("http", { ...r, prefix: PREFIX }); }
-    catch (e) { if (!e.restarted || r.method !== "GET") throw e; }   // 読むだけのものは、Python が戻ってからやり直す
+    catch (e) { if (!e.restarted || (r.method !== "GET" && !e.fresh)) throw e; }   // 読むだけのものと、手つかずのものは、Python が戻ってからやり直す
   }
 }
 const json = (status, x) => ({ status, headers: [["Content-Type", "application/json"], ["Cache-Control", "no-store"]], body: new TextEncoder().encode(JSON.stringify(x)).buffer });
@@ -120,26 +130,30 @@ function separate({ left, right }, round) {
 
 async function runJob(j, req) {
   let wake = null, innerId = j.id;
+  const stopped = new Promise((_, ng) => { j.stop = () => ng(new Error("やめました")); });
+  stopped.catch(() => {});
+  const step = p => Promise.race([p, stopped]);          // 「やめる」を押したら、何を待っていてもすぐ終わりにする
   try {
     try { wake = await navigator.wakeLock.request("screen"); } catch { /* なくても動く */ }
     for (let round = 1; ; round++) {
       work("解析しています…", 1);
-      const { need } = await call("job", { id: innerId });
+      const { need } = await step(call("job", { id: innerId }));
       if (!need) break;
       if (round > 4) throw new Error("分離が終わらないので、やめました");
       // 分離は約 1.1GB 使う。Python と同時に置くと Safari に落とされかねないので、いったん片付ける
+      await step(idle());
       stopPython();
       let stems;
       const key = need.key;
       try { stems = await separate(need, round); }
       finally { work("解析の続きを準備しています…", 1); boot(true); }
       if (j.cancelled) throw new Error("やめました");
-      await call("stems", { key, stems }, stems.map(s => s.buffer));
-      const r = await http({ ...req, body: req.body.slice(0) });
+      await step(call("stems", { key, stems }, stems.map(s => s.buffer)));
+      const r = await step(http({ ...req, body: req.body.slice(0) }));
       if (r.status !== 202) throw new Error(parse(r).error || `続きを始められませんでした（${r.status}）`);
       innerId = parse(r).job;
     }
-    const r = await http({ method: "GET", url: `${location.origin}${APP}jobs/${innerId}`, headers: [], body: null });
+    const r = await step(http({ method: "GET", url: `${location.origin}${APP}jobs/${innerId}`, headers: [], body: null }));
     j.done = r.status === 200 ? parse(r) : { status: "error", error: "結果が見つかりませんでした" };
   } catch (e) {
     j.done = { status: "error", error: e.message };
@@ -150,7 +164,11 @@ async function runJob(j, req) {
 $("cancel").onclick = () => {
   if (!job) return;
   job.cancelled = true;
-  if (stopSep) stopSep(); else { stopPython(); boot(true); }
+  if (stopSep) { stopSep(); return; }
+  job.stop();
+  // 解析の計算中なら Python ごと止める。立ち上げ直している間や、録音の保存中なら、止めなくてよい
+  const [running] = waiting.values();
+  if (running?.[2] === "job") { stopPython(); boot(true); }
 };
 
 // ---- 中の画面からのアクセス（sw.js から届く）----
@@ -173,6 +191,7 @@ async function respond(req) {
 }
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", async e => {
   if (e.data.type !== "http") return;
+  if (!active) { e.ports[0].postMessage(null); return; }   // ほかの画面が答える
   let r;
   try { r = await respond(e.data); }
   catch (err) {
@@ -184,7 +203,8 @@ if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message",
 // ---- 始める ----
 function bootFailed(e) {
   $("bootMsg").textContent = "始められませんでした: " + e.message; $("bootMsg").className = "err";
-  $("bootBar").hidden = true; $("retry").hidden = false;
+  $("bootBar").hidden = true;
+  const b = $("retry"); b.hidden = false; b.textContent = "もう一度読み込む"; b.onclick = () => location.reload();
 }
 $("retry").onclick = () => location.reload();
 
@@ -204,6 +224,32 @@ async function askHomeScreen() {
   await ask("先に、共有ボタンから「ホーム画面に追加」をして、できたアイコンから開いてください。Safari のタブのまま使うと、7 日使わなかったときに録音と結果が消えることがあります。タブとアイコンでは、録音の置き場所が別になります。", "このままタブで試す");
   try { localStorage.setItem(KEY, "1"); } catch { /* 次も聞くだけ */ }
 }
+// 録音の置き場所は、開いている画面みんなで 1 つ。2 つの画面で同時に動かすと、あとから保存した方が、もう片方の録音を消してしまう。
+// 先に開いている画面があれば知らせ、こちらで使うなら、先の画面を止めてから始める
+async function useAlone() {
+  if (!navigator.locks) { active = true; return; }
+  const take = options => new Promise((ok, ng) => {
+    navigator.locks.request("tonematch", options, lock => {
+      if (!lock) { ok(false); return; }
+      active = true; ok(true);
+      return new Promise(() => {});      // 画面を閉じるまで持っておく
+    }).catch(e => active ? handOver() : ng(e));
+  });
+  for (let i = 0; i < 5; i++) {          // 開き直した直後は、前の画面が片付くまで少しかかる
+    if (await take({ ifAvailable: true })) return;
+    await new Promise(ok => setTimeout(ok, 200));
+  }
+  await ask("ほかの画面（タブ）でも ToneMatch を開いています。録音が消えないように、同時に使えるのは 1 つだけです。こちらで使うと、もう 1 つの画面は止まります。録音や解析の途中なら、先に終わらせてください。", "こちらの画面で使う");
+  await take({ steal: true });
+}
+function handOver() {
+  active = false;
+  job?.stop(); stopSep?.(); py?.terminate();
+  work(null); $("app").remove(); $("backup").hidden = true; $("boot").hidden = false;
+  $("bootMsg").textContent = "ほかの画面で ToneMatch を使い始めたので、この画面は止めました。この画面は閉じてかまいません。";
+  $("bootBar").hidden = $("bootSub").hidden = true;
+  const b = $("retry"); b.hidden = false; b.textContent = "この画面に戻す"; b.onclick = () => location.reload();
+}
 (async () => {
   if (!navigator.serviceWorker) throw new Error("このブラウザでは使えません。iPhone の Safari で開いてください（プライベートブラウズでは使えません）");
   await navigator.serviceWorker.register("sw.js");
@@ -216,6 +262,7 @@ async function askHomeScreen() {
   }
   navigator.serviceWorker.startMessages();
   await askHomeScreen();
+  await useAlone();
   navigator.storage?.persist?.().catch(() => {});       // iPhone の空きが減っても、録音が消されにくくなる
   await boot(false);
   let crashed = null;

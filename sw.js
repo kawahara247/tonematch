@@ -1,7 +1,7 @@
 // 1. app/ の下へのアクセスを、画面の中で動いている Python（shell.js 経由）に渡す
 // 2. 部品を iPhone に残し、2 回目からはネットにつながなくても開けるようにする
 // 3. 分離を複数のスレッドで動かすためのヘッダーを付ける（GitHub Pages では付けられない）
-const VERSION = "65c466554690", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
+const VERSION = "543851e8d944", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
 const PAGES = "tonematch-pages-" + VERSION, PARTS = "tonematch-parts-" + HEAVY;
 const BASE = new URL("./", self.location.href), APP = new URL("app/", BASE).pathname;
 
@@ -42,14 +42,16 @@ async function fromFiles(req) {
 
 async function fromPython(req) {
   const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-  const shell = all.find(c => { const p = new URL(c.url).pathname; return p === BASE.pathname || p === BASE.pathname + "index.html"; });
-  if (!shell) return Response.redirect(BASE.href, 302);
+  const shells = all.filter(c => { const p = new URL(c.url).pathname; return p === BASE.pathname || p === BASE.pathname + "index.html"; });
   const body = ["GET", "HEAD"].includes(req.method) ? null : await req.arrayBuffer();
-  const res = await new Promise(resolve => {
+  // 2 つの画面で開いているときは、アプリを動かしている方だけが答える（ほかは null を返す）
+  const ask = shell => new Promise((resolve, reject) => {
     const ch = new MessageChannel();
-    ch.port1.onmessage = e => resolve(e.data);
-    shell.postMessage({ type: "http", method: req.method, url: req.url, headers: [...req.headers], body }, [ch.port2, ...(body ? [body] : [])]);
+    ch.port1.onmessage = e => e.data ? resolve(e.data) : reject();
+    shell.postMessage({ type: "http", method: req.method, url: req.url, headers: [...req.headers], body }, [ch.port2]);
   });
+  const res = await Promise.any(shells.map(ask)).catch(() => null);
+  if (!res) return Response.redirect(BASE.href, 302);
   // 303 などの移動は、ブラウザに任せる
   const to = new Headers(res.headers).get("Location");
   if (to && res.status >= 300 && res.status < 400) return Response.redirect(new URL(to, req.url).href, res.status);
