@@ -1,7 +1,7 @@
 // 1. app/ の下へのアクセスを、画面の中で動いている Python（shell.js 経由）に渡す
 // 2. 部品を iPhone に残し、2 回目からはネットにつながなくても開けるようにする
 // 3. 分離を複数のスレッドで動かすためのヘッダーを付ける（GitHub Pages では付けられない）
-const VERSION = "2f85b7006325", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
+const VERSION = "74ca962baa5c", HEAVY = "a6e4d3cf24fa";     // build.py が中身から作る
 const PAGES = "tonematch-pages-" + VERSION, PARTS = "tonematch-parts-" + HEAVY;
 const BASE = new URL("./", self.location.href), APP = new URL("app/", BASE).pathname;
 
